@@ -331,7 +331,7 @@ async function fetchLive() {
       if (!ev) return;
       legEvent.set(l.key, ev);
       const st = ev.competitions?.[0]?.status?.type?.state;
-      if (st !== 'pre' && (l.kind === 'prop' || l.kind === 'ml' || l.kind === 'spread')) wantSummary.set(`${l.league}|${ev.id}`, { lg: l.league, id: ev.id });
+      if (st === 'in' || (st === 'post' && l.kind === 'prop')) wantSummary.set(`${l.league}|${ev.id}`, { lg: l.league, id: ev.id });
     });
     const sums = new Map();
     await Promise.all([...wantSummary.entries()].map(async ([k, { lg, id }]) => {
@@ -361,19 +361,125 @@ function gameBase(l, ev) {
   };
 }
 
-// fraction of regulation elapsed (0..1, can exceed 1 in OT)
-function progress(lg, g) {
+// minutes left in the period. ESPN writes "7:42", but under a minute it switches to "45.2" (seconds)
+function clockMinutes(clock, detail) {
+  const s = String(clock || '').trim();
+  let m = s.match(/^(\d+):(\d{1,2}(?:\.\d+)?)$/);
+  if (m) return parseInt(m[1], 10) + parseFloat(m[2]) / 60;
+  m = s.match(/^(\d+(?:\.\d+)?)$/);
+  if (m) return parseFloat(m[1]) / 60;
+  return /end|final/i.test(detail) ? 0 : null;
+}
+const TYPICAL_MIN = { NBA:135, WNBA:120, NCAAB:120, NFL:190, NCAAF:210, NHL:150, MLB:170 };
+// fraction of regulation elapsed (0..1, above 1 in OT)
+function progress(lg, g, start) {
   if (g.state === 'post') return 1;
   if (g.state !== 'in') return 0;
   const L = LEAGUES[lg]; if (!L) return null;
-  if (/half/i.test(g.detail) && !/1st|2nd/i.test(g.detail)) return L.unit === 'H' ? 0.5 : 0.5;
-  const m = String(g.clock).match(/(\d+):(\d{2})/);
-  const rem = m ? parseInt(m[1], 10) + parseInt(m[2], 10) / 60 : (/end/i.test(g.detail) ? 0 : null);
-  if (lg === 'MLB') return Math.min(1, (g.period - 0.5) / 9);
-  if (rem === null || !g.period) return null;
-  const total = L.periods * L.len;
-  if (g.period <= L.periods) return ((g.period - 1) * L.len + Math.max(0, L.len - rem)) / total;
-  return (total + (g.period - L.periods - 1) * L.ot + Math.max(0, L.ot - rem)) / total;
+  if (/halftime/i.test(g.detail)) return 0.5;
+  if (lg === 'MLB') return Math.min(1, Math.max(0, (g.period - 0.5) / 9));
+  const rem = clockMinutes(g.clock, g.detail);
+  if (rem !== null && g.period) {
+    const total = L.periods * L.len;
+    if (g.period <= L.periods) return ((g.period - 1) * L.len + Math.max(0, L.len - rem)) / total;
+    return (total + (g.period - L.periods - 1) * L.ot + Math.max(0, L.ot - rem)) / total;
+  }
+  // last resort: wall-clock time since tip-off against a typical game length
+  if (start) return Math.min(0.98, Math.max(0.01, (Date.now() - start.getTime()) / 60000 / (TYPICAL_MIN[lg] || 150)));
+  return null;
+}
+
+// ---------- live probability models ----------
+// sd of the final margin / final total over a full game, from long-run results against closing lines
+const SIGMA = { NBA:{ m:12, t:18 }, WNBA:{ m:11, t:16 }, NCAAB:{ m:11, t:16 }, NFL:{ m:13.5, t:13.5 }, NCAAF:{ m:15, t:15 } };
+const NHL_GOALS = 6.1; // average goals per NHL game, both teams
+function Phi(z) { // standard normal CDF
+  const t = 1 / (1 + 0.2316419 * Math.abs(z));
+  const p = 0.3989423 * Math.exp(-z * z / 2) * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return z > 0 ? 1 - p : p;
+}
+function PhiInv(p) { p = Math.min(0.999, Math.max(0.001, p)); let lo = -6, hi = 6; for (let i = 0; i < 60; i++) { const m = (lo + hi) / 2; if (Phi(m) < p) lo = m; else hi = m; } return (lo + hi) / 2; }
+const impliedP = (o) => o < 0 ? -o / (-o + 100) : 100 / (o + 100);
+const pois = (k, lam) => { let p = Math.exp(-lam); for (let i = 1; i <= k; i++) p *= lam / i; return p; };
+// pregame no-vig numbers for our side, from ESPN's pickcenter (DraftKings)
+function pregame(summary, isHome) {
+  const list = summary?.pickcenter || [];
+  const pc = list.find((p) => p?.homeTeamOdds?.moneyLine && p?.awayTeamOdds?.moneyLine) || list[0];
+  if (!pc) return {};
+  const h = pc.homeTeamOdds?.moneyLine, a = pc.awayTeamOdds?.moneyLine;
+  let p = null;
+  if (h && a) { const ph = impliedP(h), pa = impliedP(a); p = (isHome ? ph : pa) / (ph + pa); }
+  const sh = typeof pc.spread === 'number' ? pc.spread : null; // the home team's line, e.g. -7.5
+  return { p, mu: sh == null ? null : (isHome ? -sh : sh), total: typeof pc.overUnder === 'number' ? pc.overUnder : null };
+}
+// hockey: chance that (our final margin + line) > 0. Goals left are Poisson; a regulation tie goes to OT, won with chance otp.
+function hockeyCover(lead, rem, s, line, otp) {
+  const la = NHL_GOALS / 2 * Math.exp(s) * rem, lb = NHL_GOALS / 2 * Math.exp(-s) * rem;
+  let p = 0;
+  for (let a = 0; a <= 12; a++) {
+    const pa = pois(a, la);
+    for (let b = 0; b <= 12; b++) {
+      const d = lead + a - b, w = pa * pois(b, lb);
+      if (d !== 0) { if (d + line > 0) p += w; }
+      else { if (1 + line > 0) p += w * otp; if (-1 + line > 0) p += w * (1 - otp); }
+    }
+  }
+  return p;
+}
+// team strength that reproduces the pregame win chance
+function hockeyStrength(pPre) {
+  let lo = -1.5, hi = 1.5;
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (hockeyCover(0, 1, m, 0, otpOf(m)) < pPre) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+const otpOf = (s) => Math.min(0.7, Math.max(0.3, 0.5 + s * 0.25));
+// projected final for a counting stat: early on lean on the line, later on the player's actual rate
+function projectFinal(v, line, prog) {
+  if (prog == null) return null;
+  const p = Math.min(Math.max(prog, 0), 1);
+  if (p >= 1) return v;
+  const fullGameRate = v + (1 - p) * line; // = p*(v/p) + (1-p)*line
+  return v + fullGameRate * (1 - p);
+}
+// live chance (0-100) that a moneyline / spread / total bet wins
+function liveChance(l, gb, prog, summary, mine, margin, total) {
+  if (gb.state !== 'in' || prog == null) return null;
+  const rem = prog >= 1 ? 0.05 : Math.max(0, 1 - prog);
+  const isHome = mine?.homeAway === 'home';
+  const pre = summary ? pregame(summary, isHome) : {};
+  const noteP = (() => { const m = String(l.note || '').match(/^(\d+(?:\.\d+)?)%$/); return m ? +m[1] / 100 : null; })();
+  const line = l.line || 0;
+  if (l.league === 'NHL') {
+    if (l.kind === 'total') {
+      const lam = (pre.total ?? line) * rem;
+      let pOver = 0; for (let k = 0; k <= 15; k++) if (total + k > line) pOver += pois(k, lam);
+      return (l.dir === 'UNDER' ? 1 - pOver : pOver) * 100;
+    }
+    const pPre = pre.p ?? noteP ?? 0.5;
+    const s = hockeyStrength(pPre);
+    return hockeyCover(margin, rem, s, l.kind === 'spread' ? line : 0, otpOf(s)) * 100;
+  }
+  const sg = SIGMA[l.league]; if (!sg) return null;
+  const sd = (base) => base * Math.sqrt(Math.max(rem, 1e-3));
+  if (l.kind === 'ml') {
+    const espn = summary ? winProb(summary, isHome) : null;
+    if (espn != null) return espn;
+    const pPre = pre.p ?? noteP;
+    const mu = pre.mu ?? (pPre != null ? sg.m * PhiInv(pPre) : 0);
+    return Phi((margin + mu * rem) / sd(sg.m)) * 100;
+  }
+  if (l.kind === 'spread') {
+    const mu = pre.mu ?? -line;
+    return Phi((margin + mu * rem + line) / sd(sg.m)) * 100;
+  }
+  if (l.kind === 'total') {
+    const full = pre.total ?? line;
+    const w = Math.min(1, prog);
+    const rate = prog > 0 ? w * (total / prog) + (1 - w) * full : full;
+    const pOver = 1 - Phi((line - (total + rate * rem)) / sd(sg.t));
+    return (l.dir === 'UNDER' ? 1 - pOver : pOver) * 100;
+  }
+  return null;
 }
 
 function findAthlete(summary, name) {
@@ -441,28 +547,29 @@ function statValue(l, ath) {
   return { v: 0, pills: [] };
 }
 
+// ESPN's own live win probability (NBA, NFL, college). Only used while the game is live; NHL has none.
 function winProb(summary, isHome) {
   const wp = summary?.winprobability;
   if (Array.isArray(wp) && wp.length && typeof wp[wp.length-1].homeWinPercentage === 'number') {
     const h = wp[wp.length-1].homeWinPercentage; return (isHome ? h : 1 - h) * 100;
   }
-  const pr = summary?.predictor; const t = isHome ? pr?.homeTeam : pr?.awayTeam;
-  return t?.gameProjection ? parseFloat(t.gameProjection) : null;
+  return null;
 }
 
 function liveForLeg(l, ev, summary) {
   const gb = gameBase(l, ev);
-  const prog = progress(l.league, gb);
+  const prog = progress(l.league, gb, l.start);
   const base = { state: gb.state, detail: gb.detail, score: gb.state === 'pre' ? '' : gb.score, prog };
   if (l.kind === 'total') {
     const tot = (gb.comps || []).reduce((a, c) => a + (parseFloat(c.score) || 0), 0);
-    return { ...base, v: tot };
+    return { ...base, v: tot, chance: liveChance(l, gb, prog, summary, null, 0, tot) };
   }
   if (l.kind === 'ml' || l.kind === 'spread') {
     const mine = gb.comps.find((c) => compMatches(c, l.team)) || gb.comps[0];
     const opp = gb.comps.find((c) => c !== mine);
     const margin = (parseFloat(mine?.score) || 0) - (parseFloat(opp?.score) || 0);
-    return { ...base, margin, wp: summary ? winProb(summary, mine?.homeAway === 'home') : null, mine: mine?.team?.abbreviation };
+    const espnWp = l.kind === 'ml' && l.league !== 'NHL' && summary ? winProb(summary, mine?.homeAway === 'home') != null : false;
+    return { ...base, margin, chance: liveChance(l, gb, prog, summary, mine, margin, 0), espnWp, mine: mine?.team?.abbreviation };
   }
   // props (supports "A + B" combos)
   const names = String(l.who || '').split(/\s+\+\s+/);
@@ -490,20 +597,20 @@ function evalLeg(l) {
   const st = d.state, fin = st === 'post';
   out.status = st === 'in' ? 'LIVE' : fin ? 'LIVE' : 'PRE';
 
+  const chance = d.chance ?? null;
   if (l.kind === 'ml') {
-    const wp = d.wp ?? null;
     if (fin) return { ...out, status: d.margin > 0 ? 'HIT' : d.margin < 0 ? 'MISS' : 'PUSH', pct: 100, txt: d.margin > 0 ? 'Won' : 'Lost' };
-    return { ...out, pct: wp ?? 50, wp, txt: st === 'in' ? (d.margin > 0 ? `Up ${d.margin}` : d.margin < 0 ? `Down ${-d.margin}` : 'Tied') : 'Pregame' };
+    return { ...out, pct: chance ?? 50, chance, txt: st === 'in' ? (d.margin > 0 ? `Up ${d.margin}` : d.margin < 0 ? `Down ${-d.margin}` : 'Tied') : 'Pregame' };
   }
   if (l.kind === 'spread') {
     const eff = d.margin + (l.line || 0);
     if (fin) return { ...out, status: eff > 0 ? 'HIT' : eff < 0 ? 'MISS' : 'PUSH', pct: 100, txt: eff > 0 ? `Covered by ${eff}` : eff < 0 ? `Missed by ${-eff}` : 'Push' };
-    return { ...out, pct: d.wp ?? 50, wp: d.wp, txt: st === 'in' ? (eff > 0 ? `Covering by ${eff}` : `Short by ${(-eff).toFixed(1)}`) : 'Pregame' };
+    return { ...out, pct: chance ?? 50, chance, txt: st === 'in' ? (eff > 0 ? `Covering by ${eff}` : `Short by ${(-eff).toFixed(1)}`) : 'Pregame' };
   }
   const v = d.v || 0, line = l.line ?? 0;
   if (l.kind === 'prop' && d.parts && d.parts.length && d.parts.every((p) => p.dnp)) return { ...out, status: 'PUSH', pct: 100, txt: 'DNP · void', v };
   const pct = line > 0 ? Math.min(100, (v / line) * 100) : 0;
-  const base = { ...out, v, pct, txt: `${fmtN(v)} / ${line}` };
+  const base = { ...out, v, pct, chance: l.kind === 'total' ? chance : null, txt: `${fmtN(v)} / ${line}` };
   if (l.dir === 'UNDER') {
     if (v > line) return { ...base, status: 'MISS', pct: 100 };
     if (fin) return { ...base, status: v === line ? 'PUSH' : 'HIT' };
@@ -533,12 +640,21 @@ function evalSlip(s) {
 // ---------- rendering ----------
 function paceTag(l, e) {
   const d = e.d;
-  if (!d || d.state !== 'in' || !['LIVE'].includes(e.status) || l.kind === 'ml' || l.kind === 'spread') return '';
-  if (d.prog == null || d.prog < 0.06) return '<span class="tag t-pre">Pace: early</span>';
-  const proj = e.v / Math.min(d.prog, 1);
+  if (!d || d.state !== 'in' || e.status !== 'LIVE' || l.kind === 'ml' || l.kind === 'spread') return '';
+  const proj = projectFinal(e.v || 0, l.line || 0, d.prog);
+  if (proj == null) return '';
   const good = l.dir === 'UNDER' ? proj < l.line : proj > l.line;
-  const label = l.dir === 'UNDER' ? (good ? 'Under pace' : 'Over pace') : (good ? 'On pace' : 'Off pace');
-  return `<span class="tag ${good ? 't-on' : 't-off'}" title="Projected final at the current rate">${label} · ${proj.toFixed(1)}</span>`;
+  // Over bets: On pace / Off pace. Under bets: Under pace (good) / Going over (bad).
+  const label = l.dir === 'UNDER' ? (good ? 'Under pace' : 'Going over') : (good ? 'On pace' : 'Off pace');
+  const raw = d.prog > 0 ? (e.v || 0) / Math.min(d.prog, 1) : 0;
+  return `<span class="tag ${good ? 't-on' : 't-off'}" title="Projected final ${proj.toFixed(1)} (straight-line pace ${raw.toFixed(1)}). Early in the game the projection leans on the line, then on the actual rate.">${label} · proj ${proj.toFixed(1)}</span>`;
+}
+function chanceTag(l, e) {
+  if (e.chance == null || e.status !== 'LIVE' || e.d?.state !== 'in') return '';
+  const c = e.chance;
+  const what = l.kind === 'ml' ? 'Win' : l.kind === 'spread' ? 'Cover' : l.dir === 'UNDER' ? 'Under' : 'Over';
+  const src = l.kind === 'ml' && l.league !== 'NHL' && e.d.espnWp ? "ESPN's live win probability" : 'Pregame DraftKings odds adjusted for the score and time left';
+  return `<span class="tag ${c >= 55 ? 't-on' : c < 40 ? 't-warn' : 't-live'}" title="${src}">${what} chance ${c.toFixed(0)}%</span>`;
 }
 function needTxt(l, e) {
   if (l.kind !== 'prop' && l.kind !== 'total') return '';
@@ -572,13 +688,13 @@ function legHTML({ l, e }) {
   const cls = e.status === 'HIT' ? 'hit' : e.status === 'MISS' ? 'miss' : '';
   let barColor = e.status === 'MISS' ? 'var(--rose)' : e.status === 'HIT' ? 'var(--em)' : 'var(--sky)';
   if (l.dir === 'UNDER' && e.status === 'LIVE' && e.pct >= 80) barColor = 'var(--amber)';
-  if ((l.kind === 'ml' || l.kind === 'spread') && e.status === 'LIVE' && e.wp != null) barColor = e.wp >= 55 ? 'var(--em)' : e.wp < 40 ? 'var(--rose)' : 'var(--sky)';
+  if ((l.kind === 'ml' || l.kind === 'spread') && e.status === 'LIVE' && e.chance != null) barColor = e.chance >= 55 ? 'var(--em)' : e.chance < 40 ? 'var(--rose)' : 'var(--sky)';
   const dirCol = l.dir === 'UNDER' ? 'var(--amber2)' : 'var(--em2)';
   const parts = d?.parts || [];
   const single = parts.length === 1 ? parts[0] : null;
   const jersey = single?.jersey || l.jersey;
-  const wpTag = (l.kind === 'ml' || l.kind === 'spread') && e.wp != null && e.status === 'LIVE'
-    ? `<span class="tag ${e.wp >= 55 ? 't-on' : e.wp < 40 ? 't-warn' : 't-live'}">Win prob ${e.wp.toFixed(0)}%</span>` : '';
+  const wpTag = chanceTag(l, e);
+  const noteTxt = /^\d+(\.\d+)?%$/.test(String(l.note || '').trim()) ? `entry price ${esc(l.note)}` : esc(l.note);
   const need = needTxt(l, e);
   const pills = single ? single.pills : [];
   const splitHTML = parts.length > 1 ? parts.map((p) => `<div class="split"><span><b>${esc(p.name)}</b> ${p.jersey ? '#' + esc(p.jersey) : ''} ${actTag(p.act)}</span><span class="row">${p.pills.map((x) => `<span class="bp ${x.c || ''}">${esc(x.t)}</span>`).join('')}<b>${fmtN(p.v)}</b></span></div>`).join('') : '';
@@ -593,7 +709,7 @@ function legHTML({ l, e }) {
           ${l.team && l.kind === 'prop' ? `<span class="meta">${esc(l.team)}</span>` : ''}
           ${actTag(single?.act)} ${paceTag(l, e)} ${wpTag}
         </div>
-        <div class="small">${esc(l.matchup)}${d?.score ? ` · <b>${esc(d.score)}</b>` : ''} · <span style="color:${dirCol};font-weight:600">${pickText(l)}</span>${l.note ? ` · ${esc(l.note)}` : ''}</div>
+        <div class="small">${esc(l.matchup)}${d?.score ? ` · <b>${esc(d.score)}</b>` : ''} · <span style="color:${dirCol};font-weight:600">${pickText(l)}</span>${l.note ? ` · ${noteTxt}` : ''}</div>
         ${pills.length ? `<div class="pills">${pills.map((x) => `<span class="bp ${x.c || ''}">${esc(x.t)}</span>`).join('')}</div>` : ''}
         ${splitHTML}
       </div>
@@ -697,10 +813,10 @@ function demoData() {
   S.slips.forEach((s) => s.legs.forEach((l, i) => {
     const prog = 0.35 + ((i * 37 + s.id.length * 13) % 50) / 100;
     const base = { state: 'in', detail: `${LEAGUES[l.league]?.unit || 'Q'}${Math.ceil(prog * (LEAGUES[l.league]?.periods || 4))} 5:12`, score: `${teamTokens(l.matchup)[0] || 'AWY'} 58 – ${teamTokens(l.matchup)[1] || 'HOM'} 61`, prog };
-    if (l.kind === 'ml' || l.kind === 'spread') { out[l.key] = { ...base, margin: (i % 2 ? 6 : -4), wp: i % 2 ? 68 : 37 }; return; }
+    if (l.kind === 'ml' || l.kind === 'spread') { out[l.key] = { ...base, margin: (i % 2 ? 6 : -4), chance: i % 2 ? 68 : 37 }; return; }
     const factor = [0.7, 1.15, 0.45, 0.95][(i + s.id.length) % 4];
     const v = Math.round((l.line || 10) * prog * factor * 1.1);
-    if (l.kind === 'total') { out[l.key] = { ...base, v }; return; }
+    if (l.kind === 'total') { out[l.key] = { ...base, v, chance: 45 + (i * 11) % 30 }; return; }
     const pills = /NBA|NCAAB|WNBA/.test(l.league) ? [{ t:'MIN 21' }, { t:`PF ${i % 5}`, c: i % 5 >= 5 ? 'foul5' : i % 5 >= 3 ? 'foul3' : '' }, { t:'FG 4-9' }, { t:'+6' }]
       : /NFL|NCAAF/.test(l.league) ? [{ t:`${Math.round(v / 4.5)} car · ${v} yds` }] : [{ t:'TOI 14:22' }];
     out[l.key] = { ...base, v, parts: [{ name: l.who, v, pills, found: true, act: /NBA|NCAAB|NHL/.test(l.league) ? (i % 3 ? 'ON COURT' : 'BENCH') : null, jersey: l.jersey }] };
@@ -825,7 +941,7 @@ function charts(f) {
 $('fSearch').oninput = (e) => { H.q = e.target.value; renderHistory(); };
 $('fReset').onclick = () => { Object.assign(H, { month:'ALL', plat:'ALL', play:'ALL', status:'ALL', q:'' }); ['fMonth','fPlat','fPlay','fStatus'].forEach((id) => $(id).value = 'ALL'); $('fSearch').value = ''; renderHistory(); };
 
-window.__hub = { S, liveForLeg, evalLeg, evalSlip, buildSlips, render }; // console access for checking
+window.__hub = { S, liveForLeg, evalLeg, evalSlip, buildSlips, render, clockMinutes, progress, projectFinal, liveChance, impliedP }; // console access for checking
 
 // ---------- init ----------
 $('dateBadge').textContent = new Date().toLocaleDateString('en-US', { timeZone: TZ, weekday:'short', month:'short', day:'numeric', year:'numeric' });

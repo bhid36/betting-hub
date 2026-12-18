@@ -123,7 +123,6 @@
     <div class="row">
       <button class="btn primary" id="refreshBtn" type="button">Refresh</button>
       <button class="btn on" id="autoBtn" type="button" aria-pressed="true">Auto 30s: ON</button>
-      <button class="btn warn" id="demoBtn" type="button" aria-pressed="false">Demo live</button>
     </div>
   </header>
 
@@ -846,7 +845,6 @@ function setTimers() {
 $('refreshBtn').onclick = () => { if (S.demo) toggleDemo(); cycle(); if (S.tab === 'hist') loadHistory(); };
 $('autoBtn').onclick = (e) => { S.auto = !S.auto; e.currentTarget.textContent = `Auto 30s: ${S.auto ? 'ON' : 'OFF'}`; e.currentTarget.setAttribute('aria-pressed', S.auto); e.currentTarget.classList.toggle('on', S.auto); setTimers(); };
 function toggleDemo() { S.demo = !S.demo; $('demoBtn').textContent = S.demo ? 'Exit demo' : 'Demo live'; $('demoBtn').setAttribute('aria-pressed', S.demo); if (S.demo) { S.live = demoData(); setBadge(); render(); } else { S.live = {}; fetchLive(); } }
-$('demoBtn').onclick = toggleDemo;
 $('statusGroup').onclick = (e) => { const b = e.target.closest('[data-s]'); if (!b) return; S.status = b.dataset.s; $('statusGroup').querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', c.dataset.s === S.status)); render(); };
 $('platGroup').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; S.plat = b.dataset.p; render(); };
 $('collapseBtn').onclick = () => { const all = S.slips.every((s) => S.collapsed.has(s.id)); if (all) S.collapsed.clear(); else S.slips.forEach((s) => S.collapsed.add(s.id)); render(); };

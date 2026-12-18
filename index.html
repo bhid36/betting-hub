@@ -357,6 +357,12 @@ function gameBase(l, ev) {
     state: st.type?.state || 'pre', completed: !!st.type?.completed, detail: st.type?.shortDetail || '',
     period: st.period || 0, clock: st.displayClock || '', comps, away, home,
     score: `${away?.team?.abbreviation} ${away?.score ?? 0} – ${home?.team?.abbreviation} ${home?.score ?? 0}`,
+    ...(() => { // football: who has the ball, down & distance, red zone
+      const sit = comp.situation;
+      if (!sit || st.type?.state !== 'in' || !sit.possession) return {};
+      const pt = comps.find((c) => String(c.id) === String(sit.possession));
+      return { poss: pt?.team?.abbreviation || '', down: sit.downDistanceText || sit.possessionText || '', redZone: !!sit.isRedZone };
+    })(),
   };
 }
 
@@ -558,7 +564,7 @@ function winProb(summary, isHome) {
 function liveForLeg(l, ev, summary) {
   const gb = gameBase(l, ev);
   const prog = progress(l.league, gb, l.start);
-  const base = { state: gb.state, detail: gb.detail, score: gb.state === 'pre' ? '' : gb.score, prog };
+  const base = { state: gb.state, detail: gb.detail, score: gb.state === 'pre' ? '' : gb.score, prog, poss: gb.poss, down: gb.down, redZone: gb.redZone };
   if (l.kind === 'total') {
     const tot = (gb.comps || []).reduce((a, c) => a + (parseFloat(c.score) || 0), 0);
     return { ...base, v: tot, chance: liveChance(l, gb, prog, summary, null, 0, tot) };
@@ -708,7 +714,7 @@ function legHTML({ l, e }) {
           ${l.team && l.kind === 'prop' ? `<span class="meta">${esc(l.team)}</span>` : ''}
           ${actTag(single?.act)} ${paceTag(l, e)} ${wpTag}
         </div>
-        <div class="small">${esc(l.matchup)}${d?.score ? ` · <b>${esc(d.score)}</b>` : ''} · <span style="color:${dirCol};font-weight:600">${pickText(l)}</span>${l.note ? ` · ${noteTxt}` : ''}</div>
+        <div class="small">${esc(l.matchup)}${d?.score ? ` · <b>${esc(d.score)}</b>` : ''}${d?.poss && d.state === 'in' ? ` · <span class="tag ${d.redZone ? 't-warn' : 't-live'}" title="Team with the ball">🏈 ${esc(d.poss)} ball${d.down ? ' · ' + esc(d.down) : ''}${d.redZone ? ' · RED ZONE' : ''}</span>` : ''} · <span style="color:${dirCol};font-weight:600">${pickText(l)}</span>${l.note ? ` · ${noteTxt}` : ''}</div>
         ${pills.length ? `<div class="pills">${pills.map((x) => `<span class="bp ${x.c || ''}">${esc(x.t)}</span>`).join('')}</div>` : ''}
         ${splitHTML}
       </div>

@@ -613,18 +613,17 @@ function render() {
   // KPIs
   let staked = 0, promo = 0, won = 0, wonN = 0, play = 0, playN = 0, miss = 0, missN = 0, legsHit = 0, legsTot = 0, legsLive = 0, legsPre = 0, pnl = 0, refund = 0;
   all.forEach((x) => {
-    if (/promo|bonus|free/i.test(x.s.entry)) promo += x.s.stake; else staked += x.s.stake;
-    const cash = /bonus|free/i.test(x.s.entry) ? 0 : x.s.stake;
+    if (/bonus|free|bucks/i.test(x.s.entry)) promo += x.s.stake; else staked += x.s.stake;
+    const cash = /bonus|free|bucks/i.test(x.s.entry) ? 0 : x.s.stake;
     if (x.status === 'WON') { won += x.s.toPay; wonN++; pnl += x.s.toPay - cash; }
     else if (x.status === 'LOST') { miss += x.s.toPay; missN++; pnl -= cash; }
     else if (x.status === 'REFUND') { refund++; }
     else { play += x.s.toPay; playN++; }
     x.legs.forEach(({ e }) => { legsTot++; if (e.status === 'HIT') legsHit++; if (e.d?.state === 'in') legsLive++; if (e.status === 'PRE') legsPre++; });
   });
-  const risk = staked + promo;
-  $('kStake').textContent = money(risk);
-  const pctBR = risk / BANKROLL;
-  $('kStakeS').textContent = `${(pctBR * 100).toFixed(1)}% of $${BANKROLL}` + (promo ? ` · ${money(promo)} promo` : '');
+  $('kStake').textContent = money(staked);
+  const pctBR = staked / BANKROLL;
+  $('kStakeS').textContent = `${(pctBR * 100).toFixed(1)}% of $${BANKROLL} cash` + (promo ? ` · +${money(promo)} bonus` : '');
   const cb = $('kCapBar'); cb.style.width = Math.min(100, pctBR / CAP_HI * 100) + '%';
   cb.style.background = pctBR > CAP_HI ? 'var(--rose)' : pctBR >= CAP_LO ? 'var(--amber)' : 'var(--em)';
   $('kWon').textContent = money(won); $('kWonS').textContent = `${wonN} slip${wonN === 1 ? '' : 's'} cashed`;
@@ -654,7 +653,7 @@ function render() {
   const card = (x) => {
     const s = x.s, col = S.collapsed.has(s.id);
     const cls = x.status === 'LOST' ? 'lost' : x.status === 'WON' ? 'won' : '';
-    const cash = /bonus|free/i.test(s.entry) ? 0 : s.stake;
+    const cash = /bonus|free|bucks/i.test(s.entry) ? 0 : s.stake;
     const pill = x.status === 'LOST' ? '<span class="tag t-miss">LOST · CLOSED</span>'
       : x.status === 'WON' ? `<span class="tag t-hit">WON · ${sMoney(s.toPay - cash)}</span>`
       : x.status === 'REFUND' ? '<span class="tag t-push">REFUND</span>'
@@ -672,7 +671,7 @@ function render() {
           <div class="meta" style="margin-top:3px">Placed ${esc(s.placed)} · ${esc(s.entry)} · Legs hit <b style="color:#e2e8f0">${x.hits}/${s.legs.length}</b>${x.miss && s.flex ? ` · ${x.miss} missed` : ''}</div>
         </div>
         <div class="row" style="gap:12px">
-          <div class="pay"><div class="meta">Stake ${money(s.stake)}${cash ? '' : ' (promo)'}</div><div class="tp ${x.status === 'LOST' ? 'dead' : ''}">To pay ${money(s.toPay)} <span class="meta">(${mult})</span></div></div>
+          <div class="pay"><div class="meta">Stake ${money(s.stake)}${cash ? '' : ' (bonus, $0 cash)'}</div><div class="tp ${x.status === 'LOST' ? 'dead' : ''}">To pay ${money(s.toPay)} <span class="meta">(${mult})</span></div></div>
           <span class="meta" aria-hidden="true">${col ? '▸' : '▾'}</span>
         </div>
       </button>

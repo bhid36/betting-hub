@@ -53,7 +53,16 @@
   .slip-h:hover { background:rgba(255,255,255,.02); }
   .title { font-weight:700; font-size:15px; }
   .meta { font-size:12px; color:var(--muted); }
+  .slip-r { display:flex; align-items:center; gap:12px; margin-left:auto; }
   .pay { text-align:right; }
+  .caret { color:var(--muted); font-size:12px; }
+  @media (max-width:600px) {
+    .slip-r { width:100%; margin-left:0; justify-content:space-between; border-top:1px solid rgba(30,41,59,.7); padding-top:9px; }
+    .pay { text-align:left; display:flex; align-items:baseline; gap:10px; flex-wrap:wrap; }
+  }
+  .note { font-size:11px; color:var(--dim); margin-top:4px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .leg.void { opacity:.55; }
+  .leg.void .bar { display:none; }
   .pay .tp { font-weight:800; color:var(--em2); font-size:15px; font-variant-numeric:tabular-nums; }
   .pay .tp.dead { color:var(--rose); text-decoration:line-through; }
   .legs { border-top:1px solid rgba(30,41,59,.8); padding:10px 13px 13px; display:flex; flex-direction:column; gap:8px; }
@@ -690,7 +699,8 @@ function pickText(l) {
 }
 function legHTML({ l, e }) {
   const d = e.d;
-  const cls = e.status === 'HIT' ? 'hit' : e.status === 'MISS' ? 'miss' : '';
+  const isVoid = e.status === 'PUSH' && /void|dnp/i.test(e.txt || '');
+  const cls = e.status === 'HIT' ? 'hit' : e.status === 'MISS' ? 'miss' : isVoid ? 'void' : '';
   let barColor = e.status === 'MISS' ? 'var(--rose)' : e.status === 'HIT' ? 'var(--em)' : 'var(--sky)';
   if (l.dir === 'UNDER' && e.status === 'LIVE' && e.pct >= 80) barColor = 'var(--amber)';
   if ((l.kind === 'ml' || l.kind === 'spread') && e.status === 'LIVE' && e.chance != null) barColor = e.chance >= 55 ? 'var(--em)' : e.chance < 40 ? 'var(--rose)' : 'var(--sky)';
@@ -714,13 +724,14 @@ function legHTML({ l, e }) {
           ${l.team && l.kind === 'prop' ? `<span class="meta">${esc(l.team)}</span>` : ''}
           ${actTag(single?.act)} ${paceTag(l, e)} ${wpTag}
         </div>
-        <div class="small">${esc(l.matchup)}${d?.score ? ` · <b>${esc(d.score)}</b>` : ''}${d?.poss && d.state === 'in' ? ` · <span class="tag ${d.redZone ? 't-warn' : 't-live'}" title="Team with the ball">🏈 ${esc(d.poss)} ball${d.down ? ' · ' + esc(d.down) : ''}${d.redZone ? ' · RED ZONE' : ''}</span>` : ''} · <span style="color:${dirCol};font-weight:600">${pickText(l)}</span>${l.note ? ` · ${noteTxt}` : ''}</div>
+        <div class="small">${esc(l.matchup)}${d?.score ? ` · <b>${esc(d.score)}</b>` : ''}${d?.poss && d.state === 'in' ? ` · <span class="tag ${d.redZone ? 't-warn' : 't-live'}" title="Team with the ball">🏈 ${esc(d.poss)} ball${d.down ? ' · ' + esc(d.down) : ''}${d.redZone ? ' · RED ZONE' : ''}</span>` : ''} · <span style="color:${dirCol};font-weight:600">${pickText(l)}</span></div>
+        ${l.note ? `<div class="note" title="${esc(l.note)}">${noteTxt}</div>` : ''}
         ${pills.length ? `<div class="pills">${pills.map((x) => `<span class="bp ${x.c || ''}">${esc(x.t)}</span>`).join('')}</div>` : ''}
         ${splitHTML}
       </div>
       <div style="text-align:right;flex-shrink:0">
         ${statusTag(l, e)}
-        <div class="val">${esc(e.txt || '')}</div>
+        ${isVoid ? '' : `<div class="val">${esc(e.txt || '')}</div>`}
         ${need ? `<div class="meta">${need}</div>` : ''}
       </div>
     </div>
@@ -785,15 +796,17 @@ function render() {
       : /prophet/i.test(s.platform) ? 'background:rgba(56,189,248,.16);color:#7dd3fc;border-color:rgba(56,189,248,.4)'
       : 'background:rgba(217,70,239,.18);color:#f0abfc;border-color:rgba(217,70,239,.4)';
     const mult = s.stake ? (s.toPay / s.stake).toFixed(2).replace(/\.00$/, '') + 'x' : '';
+    const voids = x.legs.filter(({ e }) => e.status === 'PUSH').length;
+    const counted = s.legs.length - voids;
     return `<article class="card slip ${cls}">
       <button class="slip-h" type="button" data-toggle="${esc(s.id)}" aria-expanded="${!col}">
         <div>
           <div class="row"><span class="tag" style="${platCol}">${esc(s.platform)}</span><span class="title">${esc(s.play)}${s.flex ? ' · Flex' : ''}</span>${pill}</div>
-          <div class="meta" style="margin-top:3px">Placed ${esc(s.placed)} · ${esc(s.entry)} · Legs hit <b style="color:#e2e8f0">${x.hits}/${s.legs.length}</b>${x.miss && s.flex ? ` · ${x.miss} missed` : ''}</div>
+          <div class="meta" style="margin-top:3px">Placed ${esc(s.placed)} · ${esc(s.entry)} · Legs hit <b style="color:#e2e8f0">${x.hits}/${counted}</b>${voids ? ` · ${voids} void` : ''}${x.miss && s.flex ? ` · ${x.miss} missed` : ''}</div>
         </div>
-        <div class="row" style="gap:12px">
+        <div class="slip-r">
           <div class="pay"><div class="meta">Stake ${money(s.stake)}${cash ? '' : ' (bonus, $0 cash)'}</div><div class="tp ${x.status === 'LOST' ? 'dead' : ''}">To pay ${money(s.toPay)} <span class="meta">(${mult})</span></div></div>
-          <span class="meta" aria-hidden="true">${col ? '▸' : '▾'}</span>
+          <span class="caret" aria-hidden="true">${col ? '▸' : '▾'}</span>
         </div>
       </button>
       ${col ? '' : `<div class="legs">${x.legs.map(legHTML).join('')}</div>`}

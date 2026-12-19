@@ -496,6 +496,14 @@ function liveChance(l, gb, prog, summary, mine, margin, total) {
   return null;
 }
 
+// "Alex Sarr" vs "Alexandre Sarr", "Nic" vs "Nicolas": same last name, and one first name starts with the other
+function looseName(a, b) {
+  const toks = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\b(jr|sr|ii|iii|iv)\b\.?/g, '').replace(/[^a-z\s-]/g, '').split(/[\s-]+/).filter(Boolean);
+  const x = toks(a), y = toks(b);
+  if (x.length < 2 || y.length < 2 || x[x.length - 1] !== y[y.length - 1]) return false;
+  const f1 = x[0], f2 = y[0];
+  return f1.length >= 3 && f2.length >= 3 && (f1.startsWith(f2) || f2.startsWith(f1));
+}
 function findAthlete(summary, name) {
   const target = norm(name); if (!target) return null;
   const out = { groups: {}, found: false };
@@ -504,7 +512,7 @@ function findAthlete(summary, name) {
       for (const a of grp.athletes || []) {
         const n = norm(a.athlete?.displayName);
         const short = norm(a.athlete?.shortName);
-        if (n && (n === target || n.includes(target) || target.includes(n) || short === target)) {
+        if (n && (n === target || n.includes(target) || target.includes(n) || short === target || looseName(a.athlete?.displayName, name))) {
           out.found = true; out.team = tg.team?.abbreviation; out.jersey = a.athlete?.jersey;
           out.dnp = !!a.didNotPlay; out.active = a.active; out.reason = a.reason;
           const labels = (grp.labels || grp.keys || []).map((x) => String(x).toUpperCase());
@@ -592,7 +600,7 @@ function liveForLeg(l, ev, summary) {
     if (!ath) return { name: nm, v: 0, pills: [], found: false };
     const sv = statValue(l, ath);
     let act = null;
-    if (gb.state === 'in') act = ath.dnp ? 'DNP' : ath.active === true ? (l.league === 'NHL' ? 'ON ICE' : 'ON COURT') : ath.active === false ? 'BENCH' : null;
+    if (gb.state === 'in') act = ath.dnp ? 'NOT IN YET' :ath.active === true ? (l.league === 'NHL' ? 'ON ICE' : 'ON COURT') : ath.active === false ? 'BENCH' : null;
     if (gb.state === 'post' && ath.dnp) act = 'DNP';
     if (!/NBA|WNBA|NCAAB|NHL/.test(l.league) && act !== 'DNP') act = null;
     return { name: nm, v: sv.v, pills: sv.pills, found: true, act, jersey: ath.jersey, dnp: ath.dnp };
@@ -622,7 +630,7 @@ function evalLeg(l) {
     return { ...out, pct: chance ?? 50, chance, txt: st === 'in' ? (eff > 0 ? `Covering by ${eff}` : `Short by ${(-eff).toFixed(1)}`) : 'Pregame' };
   }
   const v = d.v || 0, line = l.line ?? 0;
-  if (l.kind === 'prop' && d.parts && d.parts.length && d.parts.every((p) => p.dnp)) return { ...out, status: 'PUSH', pct: 100, txt: 'DNP · void', v };
+  if (l.kind === 'prop' && fin && d.parts && d.parts.length && d.parts.every((p) => p.dnp)) return { ...out, status: 'PUSH', pct: 100, txt: 'DNP · void', v };
   const pct = line > 0 ? Math.min(100, (v / line) * 100) : 0;
   const base = { ...out, v, pct, chance: l.kind === 'total' ? chance : null, txt: `${fmtN(v)} / ${line}` };
   if (l.dir === 'UNDER') {
@@ -680,6 +688,7 @@ function actTag(a) {
   if (!a) return '';
   if (a === 'DNP') return '<span class="tag t-warn">DNP</span>';
   if (a === 'BENCH') return '<span class="tag t-pre">Bench</span>';
+  if (a === 'NOT IN YET') return '<span class="tag t-off">Not in yet</span>';
   return `<span class="tag t-on"><span class="dot pulse" style="display:inline-block;width:6px;height:6px;margin-right:4px;vertical-align:1px"></span>${a}</span>`;
 }
 function statusTag(l, e) {
@@ -801,7 +810,7 @@ function render() {
     return `<article class="card slip ${cls}">
       <button class="slip-h" type="button" data-toggle="${esc(s.id)}" aria-expanded="${!col}">
         <div>
-          <div class="row"><span class="tag" style="${platCol}">${esc(s.platform)}</span><span class="title">${esc(s.play)}${s.flex ? ' · Flex' : ''}</span>${pill}</div>
+          <div class="row"><span class="tag" style="${platCol}">${esc(s.platform)}</span><span class="title">${esc(s.play)}${s.flex && !/flex/i.test(s.play) ? ' · Flex' : ''}</span>${pill}</div>
           <div class="meta" style="margin-top:3px">Placed ${esc(s.placed)} · ${esc(s.entry)} · Legs hit <b style="color:#e2e8f0">${x.hits}/${counted}</b>${voids ? ` · ${voids} void` : ''}${x.miss && s.flex ? ` · ${x.miss} missed` : ''}</div>
         </div>
         <div class="slip-r">

@@ -280,6 +280,24 @@ const STAT_LABEL = { PTS:'Points', REB:'Rebounds', AST:'Assists', PRA:'Pts+Reb+A
   REC:'Receptions', 'PASS TD':'Pass TDs', 'PASS ATT':'Pass Attempts', 'PASS COMP':'Completions', 'RUSH ATT':'Rush Attempts', INT:'Interceptions',
   SOG:'Shots on Goal', G:'Goals', A:'Assists', PTS_NHL:'Points', SAVES:'Saves', H:'Hits', K:'Strikeouts', TB:'Total Bases' };
 
+// Spellings the sheet might use -> the stat keys statValue() understands (added Dec 20 after "3PTM" busted a slip)
+const STAT_ALIAS = { '3PTM':'3PM', '3PT':'3PM', '3PT MADE':'3PM', '3-PT MADE':'3PM', '3PTS':'3PM', THREES:'3PM', '3 PTM':'3PM', '3:00 PM':'3PM', '15:00':'3PM',
+  POINTS:'PTS', REBOUNDS:'REB', ASSISTS:'AST', 'PTS+REB+AST':'PRA', 'P+R+A':'PRA', 'PTS+REB':'PR', 'PTS+AST':'PA', 'REB+AST':'RA',
+  STEALS:'STL', BLOCKS:'BLK', 'STL+BLK':'BLK+STL', TURNOVERS:'TO',
+  'RUSHING YDS':'RUSH YDS', 'RUSH YARDS':'RUSH YDS', 'RUSHING YARDS':'RUSH YDS', 'RECEIVING YDS':'REC YDS', 'REC YARDS':'REC YDS', 'RECEIVING YARDS':'REC YDS',
+  'PASSING YDS':'PASS YDS', 'PASS YARDS':'PASS YDS', 'PASSING YARDS':'PASS YDS', RECEPTIONS:'REC', 'RUSH+REC':'RUSH+REC YDS',
+  SHOTS:'SOG', 'SHOTS ON GOAL':'SOG', GOALS:'G' };
+// Stats each league's statValue() can actually count; anything else would silently read 0
+const PROP_STATS = {
+  NBA: ['PTS','REB','AST','PRA','PR','PA','RA','3PM','STL','BLK','BLK+STL','TO'],
+  NFL: ['RUSH YDS','REC YDS','PASS YDS','RUSH+REC YDS','REC','PASS TD','PASS ATT','PASS COMP','RUSH ATT','INT'],
+  NHL: ['SOG','G','A','PTS','PTS_NHL','SAVES','H'],
+};
+PROP_STATS.WNBA = PROP_STATS.NCAAB = PROP_STATS.NBA; PROP_STATS.NCAAF = PROP_STATS.NFL;
+function normStat(s) { const u = String(s || '').toUpperCase().replace(/\s+/g, ' ').trim(); return STAT_ALIAS[u] || u; }
+// Usual team codes -> ESPN's codes (ESPN uses SA, NO, GS, UTAH, WSH, NY ...)
+const TEAM_ALIAS = { SAS:'SA', NOP:'NO', NOR:'NO', GSW:'GS', UTA:'UTAH', WAS:'WSH', NYK:'NY', PHO:'PHX', BRK:'BKN', CHO:'CHA', NJD:'NJ', TBL:'TB', SJS:'SJ', LAK:'LA', JAC:'JAX' };
+
 function buildSlips(rows) {
   const map = new Map();
   rows.forEach((r, i) => {
@@ -298,7 +316,7 @@ function buildSlips(rows) {
     map.get(id).legs.push({
       key: `${id}#${map.get(id).legs.length}`,
       league, kind, who: r['Player / Team'], jersey: r['Jersey'], team: (r['Team'] || '').toUpperCase(),
-      matchup: r['Matchup'], stat: (r['Stat'] || '').toUpperCase(),
+      matchup: r['Matchup'], stat: normStat(r['Stat']),
       dir: /\b(under|less)\b/.test(pick) ? 'UNDER' : /\b(over|more)\b/.test(pick) ? 'OVER' : pick || 'win',
       line: num(r['Line']), start: parsePacific(r['Start (PST)']), startTxt: r['Start (PST)'],
       manual: (r['Result'] || '').toLowerCase(), note: r['Notes'],
@@ -312,7 +330,8 @@ function teamTokens(m) { return String(m || '').split(/\s*(?:@|vs\.?|v\.?)\s*/i)
 function compMatches(c, tok) {
   const t = c.team || {};
   const names = [t.abbreviation, t.shortDisplayName, t.location, t.displayName, t.name].filter(Boolean).map((x) => x.toUpperCase());
-  return names.some((n) => n === tok) || names.some((n) => norm(n) === norm(tok));
+  const toks = [tok, TEAM_ALIAS[tok]].filter(Boolean);
+  return toks.some((k) => names.some((n) => n === k) || names.some((n) => norm(n) === norm(k)));
 }
 
 async function fetchJSON(url) { const r = await fetch(url); if (!r.ok) throw new Error(`${r.status}`); return r.json(); }
@@ -627,7 +646,10 @@ function evalLeg(l) {
   if (['hit','won','win','w'].includes(l.manual)) return { ...out, status: 'HIT', pct: 100, txt: 'Hit', manual: true };
   if (['miss','lost','loss','l'].includes(l.manual)) return { ...out, status: 'MISS', pct: 100, txt: 'Missed', manual: true };
   if (['push','void','dnp','refund'].includes(l.manual)) return { ...out, status: 'PUSH', pct: 100, txt: l.manual.toUpperCase(), manual: true };
-  if (!d) return { ...out, status: (l.start && Date.now() > l.start.getTime() + 4.5 * 3600e3) ? 'STALE' : 'PRE' };
+  // a stat the tracker can't count would read 0 and wrongly bust the slip: flag it instead
+  if (l.kind === 'prop' && PROP_STATS[l.league] && !PROP_STATS[l.league].includes(l.stat)) return { ...out, status: 'BADSTAT', txt: `Unknown stat "${l.stat}"` };
+  // game should have started (10+ min ago) but no ESPN game matched the Matchup: flag it in red
+  if (!d) return { ...out, status: (l.start && Date.now() > l.start.getTime() + 10 * 60e3) ? 'STALE' : 'PRE' };
   const st = d.state, fin = st === 'post';
   out.status = st === 'in' ? 'LIVE' : fin ? 'LIVE' : 'PRE';
 
@@ -707,9 +729,10 @@ function statusTag(l, e) {
   if (e.status === 'HIT') return `<span class="tag t-hit">${e.manual ? 'HIT' : 'HIT'}</span>`;
   if (e.status === 'MISS') return '<span class="tag t-miss">MISSED</span>';
   if (e.status === 'PUSH') return `<span class="tag t-push">${esc(e.txt && /void|dnp/i.test(e.txt) ? 'VOID' : 'PUSH')}</span>`;
+  if (e.status === 'BADSTAT') return `<span class="tag t-miss" title="The tracker can't count this stat; fix the Stat column in the sheet">${esc(e.txt)}</span>`;
   if (e.d?.state === 'in') return `<span class="tag t-live">${esc(e.d.detail || 'LIVE')}</span>`;
   if (e.d?.state === 'post') return '<span class="tag t-pre">Final</span>';
-  if (e.status === 'STALE') return '<span class="tag t-off">No ESPN match</span>';
+  if (e.status === 'STALE') return '<span class="tag t-miss" title="No ESPN game matches this Matchup. Check the team codes (ESPN uses SA, NO, GS, UTAH, WSH, NY).">Game not found</span>';
   return `<span class="tag t-pre">${l.start ? (ymdIn(l.start, TZ) === ymdIn(new Date(), TZ) ? timeIn(l.start) : dayIn(l.start) + ' ' + timeIn(l.start)) : esc(l.startTxt)}</span>`;
 }
 function pickText(l) {

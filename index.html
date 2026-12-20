@@ -206,7 +206,8 @@
 'use strict';
 // ---------- config ----------
 const SHEET_ID = '1JhvXnjt6l1qEZbxSjjSf2ILml8NKOgOpYLlpCR8m4zs';
-const BANKROLL = 672.11,CAP_LO = 0.12, CAP_HI = 0.15;
+// Bankroll is read from the sheet's "Settings" tab (Key = Bankroll, Value = number) each refresh; this is only the fallback
+let BANKROLL = 578.53; const CAP_LO = 0.12, CAP_HI = 0.15;
 const TZ = 'America/Los_Angeles';
 const ESPN = 'https://site.api.espn.com/apis/site/v2/sports/';
 const LEAGUES = {
@@ -892,6 +893,11 @@ async function loadToday() {
     const rows = await sheetTab('Today');
     S.slips = buildSlips(rows); S.sheetErr = null;
   } catch (e) { S.sheetErr = e.message; }
+  try {
+    const set = await sheetTab('Settings');
+    const br = parseFloat(String((set.find((r) => /^bankroll$/i.test(r['Key'] || '')) || {})['Value'] || '').replace(/[$,]/g, ''));
+    if (br > 0) BANKROLL = br;
+  } catch (e) { /* keep the fallback bankroll */ }
   showErr();
 }
 function showErr() {

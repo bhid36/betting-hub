@@ -593,6 +593,14 @@ function liveForLeg(l, ev, summary) {
   if (l.kind === 'ml' || l.kind === 'spread') {
     const mine = gb.comps.find((c) => compMatches(c, l.team)) || gb.comps[0];
     const opp = gb.comps.find((c) => c !== mine);
+    // 1st-half bets (Stat "1H WIN", "1H", "1ST HALF"): grade on the first half's score only, final once halftime is reached
+    if (/\b1H\b|1ST HALF|FIRST HALF/.test(l.stat || '')) {
+      const n = Math.max(1, Math.round((LEAGUES[l.league]?.periods || 4) / 2));
+      const half = (c) => (c?.linescores || []).slice(0, n).reduce((a, x) => a + (parseFloat(x.value ?? x.displayValue) || 0), 0);
+      const hm = half(mine) - half(opp);
+      const done = gb.state === 'post' || (gb.period || 0) > n || /halftime/i.test(gb.detail || '');
+      return { ...base, state: done ? 'post' : gb.state, detail: done ? '1st half final' : gb.detail, margin: hm, chance: null, espnWp: false, mine: mine?.team?.abbreviation };
+    }
     const margin = (parseFloat(mine?.score) || 0) - (parseFloat(opp?.score) || 0);
     const espnWp = l.kind === 'ml' && l.league !== 'NHL' && summary ? winProb(summary, mine?.homeAway === 'home') != null : false;
     return { ...base, margin, chance: liveChance(l, gb, prog, summary, mine, margin, 0), espnWp, mine: mine?.team?.abbreviation };

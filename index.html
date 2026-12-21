@@ -279,7 +279,7 @@ const S = {
 const STAT_LABEL = { PTS:'Points', REB:'Rebounds', AST:'Assists', PRA:'Pts+Reb+Ast', PR:'Pts+Reb', PA:'Pts+Ast', RA:'Reb+Ast',
   '3PM':'3-Pointers Made', STL:'Steals', BLK:'Blocks', 'BLK+STL':'Blocks+Steals', TO:'Turnovers',
   'RUSH YDS':'Rush Yards', 'REC YDS':'Receiving Yards', 'PASS YDS':'Pass Yards', 'RUSH+REC YDS':'Rush+Rec Yards',
-  REC:'Receptions', 'PASS TD':'Pass TDs', 'PASS ATT':'Pass Attempts', 'PASS COMP':'Completions', 'RUSH ATT':'Rush Attempts', INT:'Interceptions',
+  REC:'Receptions', 'PASS TD':'Pass TDs', 'PASS ATT':'Pass Attempts', 'PASS COMP':'Completions', 'RUSH ATT':'Rush Attempts', INT:'Interceptions', 'LONG RUSH':'Longest Rush', 'LONG REC':'Longest Reception',
   SOG:'Shots on Goal', G:'Goals', A:'Assists', PTS_NHL:'Points', SAVES:'Saves', H:'Hits', K:'Strikeouts', TB:'Total Bases' };
 
 // Spellings the sheet might use -> the stat keys statValue() understands (added Dec 20 after "3PTM" busted a slip)
@@ -287,12 +287,12 @@ const STAT_ALIAS = { '3PTM':'3PM', '3PT':'3PM', '3PT MADE':'3PM', '3-PT MADE':'3
   POINTS:'PTS', REBOUNDS:'REB', ASSISTS:'AST', 'PTS+REB+AST':'PRA', 'P+R+A':'PRA', 'PTS+REB':'PR', 'PTS+AST':'PA', 'REB+AST':'RA',
   STEALS:'STL', BLOCKS:'BLK', 'STL+BLK':'BLK+STL', TURNOVERS:'TO',
   'RUSHING YDS':'RUSH YDS', 'RUSH YARDS':'RUSH YDS', 'RUSHING YARDS':'RUSH YDS', 'RECEIVING YDS':'REC YDS', 'REC YARDS':'REC YDS', 'RECEIVING YARDS':'REC YDS',
-  'PASSING YDS':'PASS YDS', 'PASS YARDS':'PASS YDS', 'PASSING YARDS':'PASS YDS', RECEPTIONS:'REC', 'RUSH+REC':'RUSH+REC YDS',
+  'PASSING YDS':'PASS YDS', 'PASS YARDS':'PASS YDS', 'PASSING YARDS':'PASS YDS', RECEPTIONS:'REC', 'RUSH+REC':'RUSH+REC YDS', 'LONGEST RUSH':'LONG RUSH', 'LONGEST RECEPTION':'LONG REC',
   SHOTS:'SOG', 'SHOTS ON GOAL':'SOG', GOALS:'G' };
 // Stats each league's statValue() can actually count; anything else would silently read 0
 const PROP_STATS = {
   NBA: ['PTS','REB','AST','PRA','PR','PA','RA','3PM','STL','BLK','BLK+STL','TO'],
-  NFL: ['RUSH YDS','REC YDS','PASS YDS','RUSH+REC YDS','REC','PASS TD','PASS ATT','PASS COMP','RUSH ATT','INT'],
+  NFL: ['RUSH YDS','REC YDS','PASS YDS','RUSH+REC YDS','REC','PASS TD','PASS ATT','PASS COMP','RUSH ATT','INT','LONG RUSH','LONG REC'],
   NHL: ['SOG','G','A','PTS','PTS_NHL','SAVES','H'],
 };
 PROP_STATS.WNBA = PROP_STATS.NCAAB = PROP_STATS.NBA; PROP_STATS.NCAAF = PROP_STATS.NFL;
@@ -578,7 +578,8 @@ function statValue(l, ath) {
     const ry = n0(g(ath, 'rushing', 'YDS')), rc = n0(g(ath, 'receiving', 'YDS')), py = n0(g(ath, 'passing', 'YDS'));
     const v = { 'RUSH YDS':ry, 'REC YDS':rc, 'PASS YDS':py, 'RUSH+REC YDS':ry+rc, REC:n0(g(ath, 'receiving', 'REC')),
       'PASS TD':n0(g(ath, 'passing', 'TD')), 'PASS ATT':n0(String(g(ath, 'passing', 'C/ATT') || '').split('/')[1]),
-      'PASS COMP':n0(String(g(ath, 'passing', 'C/ATT') || '').split('/')[0]), 'RUSH ATT':n0(g(ath, 'rushing', 'CAR')), INT:n0(g(ath, 'passing', 'INT')) }[st];
+      'PASS COMP':n0(String(g(ath, 'passing', 'C/ATT') || '').split('/')[0]), 'RUSH ATT':n0(g(ath, 'rushing', 'CAR')), INT:n0(g(ath, 'passing', 'INT')),
+      'LONG RUSH':n0(g(ath, 'rushing', 'LONG')), 'LONG REC':n0(g(ath, 'receiving', 'LONG')) }[st];
     const pills = [];
     const opt = (grp, lab, fmt) => { const x = g(ath, grp, lab); return x != null && x !== '' ? fmt(x) : ''; };
     const join = (...xs) => xs.filter(Boolean).join(' · ');

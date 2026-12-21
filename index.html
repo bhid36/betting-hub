@@ -90,6 +90,7 @@
   .t-warn { background:rgba(244,63,94,.22); color:var(--rose2); border-color:rgba(244,63,94,.5); }
   .pills { display:flex; flex-wrap:wrap; gap:4px; margin-top:6px; }
   .bp { font-size:10.5px; padding:1px 6px; border-radius:5px; background:#1e293b; border:1px solid #334155; color:#cbd5e1; font-variant-numeric:tabular-nums; }
+  .bp.box { background:rgba(56,189,248,.12); color:#e0f2fe; border-color:rgba(56,189,248,.35); font-weight:700; }
   .bp.foul3 { background:rgba(245,158,11,.18); color:var(--amber2); border-color:rgba(245,158,11,.4); }
   .bp.foul5 { background:rgba(244,63,94,.22); color:var(--rose2); border-color:rgba(244,63,94,.5); font-weight:700; }
   .split { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; background:rgba(2,6,23,.6); border:1px solid #1e293b; border-radius:8px; padding:5px 8px; margin-top:6px; font-size:12px; }
@@ -558,15 +559,19 @@ function statValue(l, ath) {
     const v = { PTS:P, REB:R, AST:A, PRA:P+R+A, PR:P+R, PA:P+A, RA:R+A, '3PM':n0(g(ath, null, '3PT')), STL:n0(g(ath, null, 'STL')),
       BLK:n0(g(ath, null, 'BLK')), 'BLK+STL':n0(g(ath, null, 'BLK'))+n0(g(ath, null, 'STL')), TO:n0(g(ath, null, 'TO')) }[st];
     const pills = [];
+    // full box line first: PTS REB AST STL BLK TO (Dec 20: user asked for every stat, not just the bet's)
+    const box = [['PTS', P], ['REB', R], ['AST', A], ['STL', n0(g(ath, null, 'STL'))], ['BLK', n0(g(ath, null, 'BLK'))], ['TO', n0(g(ath, null, 'TO'))]];
+    box.forEach(([k, x]) => pills.push({ t:`${x} ${k}`, c: k === 'PTS' || k === 'REB' || k === 'AST' ? 'box' : '' }));
     const mn = g(ath, null, 'MIN'); if (mn != null) pills.push({ t:`MIN ${mn}` });
     const pf = n0(g(ath, null, 'PF')); pills.push({ t:`PF ${pf}`, c: pf >= 5 ? 'foul5' : pf >= 3 ? 'foul3' : '' });
-    const fg = g(ath, null, 'FG'), tp = g(ath, null, '3PT');
+    const fg = g(ath, null, 'FG'), tp = g(ath, null, '3PT'), ft = g(ath, null, 'FT');
     const ma = (s) => { const m = String(s || '').match(/^(\d+)-(\d+)$/); return m ? [+m[1], +m[2]] : null; };
     const F = ma(fg), T = ma(tp);
     if (F && T) { pills.push({ t:`2PT ${F[0] - T[0]}-${F[1] - T[1]}` }); pills.push({ t:`3PT ${T[0]}-${T[1]}` }); }
     else if (fg) pills.push({ t:`FG ${fg}` });
-    const pm = g(ath, null, '+/-'); if (pm != null) pills.push({ t:`${pm}` });
-    if (['PRA','PR','PA','RA'].includes(st)) pills.push({ t:`${P}P / ${R}R / ${A}A`, c:'' });
+    if (ft && ft !== '0-0') pills.push({ t:`FT ${ft}` });
+    const oreb = g(ath, null, 'OREB'); if (oreb != null && n0(oreb) > 0) pills.push({ t:`OREB ${oreb}` });
+    const pm = g(ath, null, '+/-'); if (pm != null) pills.push({ t:`+/- ${pm}` });
     return { v: v ?? 0, pills, minutes: num(mn) };
   }
   if (lg === 'NFL' || lg === 'NCAAF') {
@@ -575,9 +580,12 @@ function statValue(l, ath) {
       'PASS TD':n0(g(ath, 'passing', 'TD')), 'PASS ATT':n0(String(g(ath, 'passing', 'C/ATT') || '').split('/')[1]),
       'PASS COMP':n0(String(g(ath, 'passing', 'C/ATT') || '').split('/')[0]), 'RUSH ATT':n0(g(ath, 'rushing', 'CAR')), INT:n0(g(ath, 'passing', 'INT')) }[st];
     const pills = [];
-    if (ath.groups.rushing) pills.push({ t:`${n0(g(ath, 'rushing', 'CAR'))} car · ${ry} yds` });
-    if (ath.groups.receiving) pills.push({ t:`${n0(g(ath, 'receiving', 'REC'))} rec · ${rc} yds` });
-    if (ath.groups.passing) pills.push({ t:`${g(ath, 'passing', 'C/ATT') || ''} · ${py} yds` });
+    const opt = (grp, lab, fmt) => { const x = g(ath, grp, lab); return x != null && x !== '' ? fmt(x) : ''; };
+    const join = (...xs) => xs.filter(Boolean).join(' · ');
+    if (ath.groups.passing) pills.push({ t: join(`Pass ${g(ath, 'passing', 'C/ATT') || ''}`, `${py} yds`, opt('passing', 'TD', (x) => `${x} TD`), opt('passing', 'INT', (x) => `${x} INT`), opt('passing', 'SACKS', (x) => `sacked ${x}`)), c:'box' });
+    if (ath.groups.rushing) pills.push({ t: join(`Rush ${n0(g(ath, 'rushing', 'CAR'))} car`, `${ry} yds`, opt('rushing', 'TD', (x) => `${x} TD`), opt('rushing', 'LONG', (x) => `long ${x}`)), c:'box' });
+    if (ath.groups.receiving) pills.push({ t: join(`Rec ${n0(g(ath, 'receiving', 'REC'))}${opt('receiving', 'TGTS', (x) => `/${x} tgt`)}`, `${rc} yds`, opt('receiving', 'TD', (x) => `${x} TD`), opt('receiving', 'LONG', (x) => `long ${x}`)), c:'box' });
+    if (ath.groups.fumbles && n0(g(ath, 'fumbles', 'LOST')) > 0) pills.push({ t:`Fumbles lost ${g(ath, 'fumbles', 'LOST')}`, c:'foul3' });
     return { v: v ?? 0, pills };
   }
   if (lg === 'NHL') {
@@ -585,9 +593,13 @@ function statValue(l, ath) {
     const G = n0(pick('G')), A = n0(pick('A'));
     const v = { SOG:n0(pick('S') ?? pick('SOG')), G, A, PTS:G+A, PTS_NHL:G+A, SAVES:n0(pick('SV')), H:n0(pick('HT')) }[st];
     const pills = [];
-    const toi = pick('TOI'); if (toi) pills.push({ t:`TOI ${toi}` });
-    pills.push({ t:`${G}G / ${A}A` });
-    const sh = pick('S'); if (sh != null) pills.push({ t:`S ${sh}` });
+    const add = (lab, name, c = '') => { const x = pick(lab); if (x != null && x !== '') pills.push({ t:`${name} ${x}`, c }); };
+    if (pick('SV') != null || pick('GA') != null) {          // goalie line
+      add('SV', 'Saves', 'box'); add('SA', 'Shots against'); add('GA', 'GA'); add('SV%', 'SV%'); add('TOI', 'TOI');
+    } else {                                                 // skater line
+      pills.push({ t:`${G} G`, c:'box' }); pills.push({ t:`${A} A`, c:'box' }); pills.push({ t:`${G + A} PTS`, c:'box' });
+      add('S', 'SOG', 'box'); add('+/-', '+/-'); add('TOI', 'TOI'); add('PPTOI', 'PP TOI'); add('HT', 'Hits'); add('BS', 'Blocks'); add('PIM', 'PIM'); add('FO%', 'FO%');
+    }
     return { v: v ?? 0, pills };
   }
   return { v: 0, pills: [] };

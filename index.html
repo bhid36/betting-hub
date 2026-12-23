@@ -863,7 +863,7 @@ function render() {
           <div class="meta" style="margin-top:3px">Placed ${esc(s.placed)} · ${esc(s.entry)} · Legs hit <b style="color:#e2e8f0">${x.hits}/${counted}</b>${voids ? ` · ${voids} void` : ''}${x.miss && s.flex ? ` · ${x.miss} missed` : ''}</div>
         </div>
         <div class="slip-r">
-          <div class="pay"><div class="meta">Stake ${money(s.stake)}${cash ? '' : ' (bonus, $0 cash)'}</div><div class="tp ${x.status === 'LOST' ? 'dead' : ''}">To pay ${money(s.toPay)} <span class="meta">(${mult})</span></div></div>
+          <div class="pay"><div class="tp ${x.status === 'LOST' ? 'dead' : ''}">${money(s.stake).replace(/\.00$/, '')} to win ${money(s.toPay - cash).replace(/\.00$/, '')}</div><div class="meta">${mult}${cash ? '' : ' · bonus, $0 cash'}</div></div>
           <span class="caret" aria-hidden="true">${col ? '▸' : '▾'}</span>
         </div>
       </button>

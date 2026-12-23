@@ -944,7 +944,7 @@ window.addEventListener('hashchange', () => showTab(location.hash === '#history'
 
 // ---------- history ----------
 const H = { bets: [], month: 'ALL', plat: 'ALL', play: 'ALL', status: 'ALL', q: '', cum: null, mon: null };
-const platOf = (notes) => { const m = String(notes).match(/^\s*(Novig|ProphetX|Prophet X|Betr(?: Picks)?|Underdog|Sleeper|Kalshi|Polymarket|DraftKings|FanDuel)\s*\|/i); return m ? m[1].replace(/^Prophet X$/i, 'ProphetX') : 'PrizePicks'; };
+const platOf = (notes) => { const m = String(notes).match(/^\s*(Novig|ProphetX|Prophet X|Betr(?: Picks)?|Underdog|Sleeper|Kalshi|Polymarket|DraftKings|FanDuel|Splash(?: Sports)?)\s*\|/i); return m ? m[1].replace(/^Prophet X$/i, 'ProphetX').replace(/^Splash.*$/i, 'Splash') : 'PrizePicks'; };
 async function loadHistory() {
   try {
     const rows = await sheetTab('Bet Log');
